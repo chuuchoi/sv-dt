@@ -1,0 +1,172 @@
+
+피그마는 일반적인 웹 앱처럼 HTML/CSS로 화면을 그리지 않고, 게임과 유사한 자체 렌더링 엔진을 만들어 사용합니다. 
+Figma
+Figma
+ +1
+1. 피그마는 무엇으로 그리나요?
+피그마는 Pixi.js 같은 외부 라이브러리를 그대로 쓰지 않고, C++로 직접 짠 자체 엔진을 브라우저에서 돌립니다. 
+Figma
+Figma
+ +3
+C++ & WebAssembly (WASM): 핵심 연산과 엔진 로직은 성능을 위해 C++로 작성되었으며, 이를 WebAssembly로 컴파일하여 브라우저에서 실행합니다. 이를 통해 자바스크립트보다 훨씬 빠른 속도로 수만 개의 객체를 처리합니다.
+WebGL / WebGPU: 브라우저가 그래픽 카드(GPU)를 직접 쓸 수 있게 해주는 기술입니다. 피그마는 초기에 WebGL을 사용해 왔으나, 최신 성능 최적화를 위해 WebGPU로 전환하고 있습니다.
+자체 스택: 브라우저의 기본 DOM(HTML 요소들)을 무시하고, 캔버스 위에 픽셀 하나하나를 직접 계산해서 그리는 '브라우저 안의 브라우저' 방식을 택했습니다. 
+Figma
+Figma
+ +5
+2. 보통 드로잉 툴을 만들 때는 뭘 쓰나요?
+피그마처럼 엔진을 처음부터 끝까지 직접 만드는 건 난이도가 매우 높습니다. 그래서 보통 목적에 따라 아래 도구들을 선택합니다. 
+Pixi.js: 질문하신 것처럼 게임이나 화려한 애니메이션, 수천 개의 객체를 빠르게 렌더링해야 할 때 가장 많이 쓰입니다.
+Fabric.js / Konva.js: 상호작용이 중요한 화이트보드나 간단한 디자인 툴을 만들 때 유용합니다. 도형 드래그, 크기 조절, 레이어 관리 등이 이미 구현되어 있어 개발 속도가 빠릅니다.
+Canvas API (Vanilla): 라이브러리 없이 브라우저 기본 기능을 써서 가벼운 툴을 만들 때 씁니다. 
+Medium
+Medium
+ +4
+결론적으로, 피그마는 성능 끝판왕을 위해 C++ 엔진 + WASM + WebGL/WebGPU라는 독자적인 길을 개척한 사례입니다. 
+Medium
+Medium
+ +1
+혹시 직접 드로잉 프로젝트를 시작해 보려고 하시나요? 어떤 수준의 기능(예: 단순 낙서, 레이어 기능 등)을 생각 중인지 알려주시면 도구를 추천해 드릴 수 있습니다.
+AI 대답에는 오류가 있을 수 있습니다. 자세히 알아보기
+
+
+
+
+```
+undefined
+undefined
+undefined
+사이트 13개
+Figma is a Game Engine, Not a Web App: How C++ and WASM ...
+2025. 12. 30. — Figma went back to basics Basics as in, Figma went to C/C++.
+
+Medium
+
+Building a professional design tool on the web | Figma Blog
+2015. 12. 7. — Instead of attempting to get one of these to work, we implem...
+
+Figma
+
+Figma Rendering: Powered by WebGPU
+2025. 9. 18. — When Figma Design launched in 2015, most rich design tools w...
+
+Figma
+·
+0:01
+모두 표시
+```
+
+
+"나중엔 레이어 기능 등 궁극적으로는 피그마처럼 만들건데
+우선 단순 낙서부터 WebGPU 사용하는 방법으로 예시"
+
+궁극적으로 피그마 같은 툴을 목표로 하신다면, 브라우저의 최신 그래픽 표준인 WebGPU를 선택하신 건 아주 미래지향적인 결정입니다!
+WebGPU는 기존 WebGL보다 GPU를 훨씬 효율적으로 제어할 수 있지만, 초기 설정 코드가 상당히 깁니다. 우선 Svelte 환경에서 화면에 간단한 선을 그릴 수 있는 최소한의 구조를 짜드릴게요.
+1. WebGPU 헬퍼 (기본 설정)
+WebGPU는 Canvas에서 context를 가져오는 것부터 시작합니다.
+```javascript
+// GPU 장치 초기화 함수
+async function initWebGPU(canvas) {
+    if (!navigator.gpu) {
+        throw new Error("이 브라우저는 WebGPU를 지원하지 않습니다.");
+    }
+
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice();
+    const context = canvas.getContext("webgpu");
+
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({
+        device: device,
+        format: format,
+        alphaMode: "premultiplied",
+    });
+
+    return { device, context, format };
+}
+```코드를 사용할 때는 주의가 필요합니다.
+
+2. 단순 낙서(Free-hand) 구현 로직
+WebGPU로 "낙서"를 구현하려면 마우스 좌표를 받아 GPU 버퍼에 담고, 이를 선(Line Strip)으로 그려내는 쉐이더(Shader) 코드가 필요합니다.
+핵심 개념:
+Vertex Buffer: 마우스 좌표 데이터(x, y)를 저장하는 메모리 공간.
+WGSL: WebGPU 전용 쉐이더 언어. GPU에게 "이 좌표에 점을 찍어!"라고 명령합니다.
+3. Svelte 예제 코드 (구조 중심)
+src/routes/+page.svelte에 넣어서 테스트해 볼 수 있는 흐름입니다.
+```svelte
+<script>
+    import { onMount } from 'svelte';
+    let canvas;
+
+    onMount(async () => {
+        const { device, context, format } = await initWebGPU(canvas);
+        
+        // 1. WGSL 쉐이더 작성 (정점 위치를 받아 화면에 출력)
+        const shaderModule = device.createShaderModule({
+            code: `
+                @vertex
+                fn vs_main(@location(0) pos: vec2<f32>) -> @builtin(position) vec4<f32> {
+                    return vec4<f32>(pos, 0.0, 1.0);
+                }
+                @fragment
+                fn fs_main() -> @location(0) vec4<f32> {
+                    return vec4<f32>(0.0, 0.0, 0.0, 1.0); // 검은색 선
+                }
+            `
+        });
+
+        // 2. 파이프라인 설정 (선 그리기 모드: line-strip)
+        const pipeline = device.createRenderPipeline({
+            layout: 'auto',
+            vertex: { module: shaderModule, entryPoint: 'vs_main', buffers: [{
+                arrayStride: 8, // float32 x 2
+                attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }]
+            }]},
+            fragment: { module: shaderModule, entryPoint: 'fs_main', targets: [{ format }]},
+            primitive: { topology: 'line-strip' }
+        });
+
+        // 여기에 마우스 이벤트를 붙여 좌표 정보를 GPU Buffer에 업데이트하는 로직을 추가합니다.
+    });
+</script>
+
+<canvas bind:this={canvas} width="800" height="600" style="border: 1px solid #ccc;"></canvas>
+```코드를 사용할 때는 주의가 필요합니다.
+
+🚀 다음 단계로 나아가려면?
+좌표 변환: 마우스의 픽셀 좌표를 WebGPU의 좌표계(-1.0 ~ 1.0)로 변환해야 합니다.
+데이터 동적 업데이트: 선을 그을 때마다 device.queue.writeBuffer를 통해 새로운 좌표를 GPU로 쏴줘야 합니다.
+레이어 준비: 피그마처럼 만들려면 각 레이어마다 별도의 버퍼나 텍스처를 관리하는 Object Tree 구조를 설계해야 합니다.
+WebGPU는 처음부터 직접 짜기엔 장벽이 높아서, 공부용이 아니라면 wgpu(Rust 기반이지만 웹 지원)나 관련 라이브러리의 도움을 받는 것도 방법입니다.
+먼저 화면에 삼각형 하나 띄우는 것부터 성공해 보시겠어요? (원하시면 삼각형 출력용 전체 코드를 드릴 수 있습니다!)
+AI 대답에는 오류가 있을 수 있습니다. 자세히 알아보기
+
+
+
+
+"피그마에서는 p버튼 누르면 그리는 도중 확대,축소 해도 깨지지 않는데
+Canvas 기반이면 벡터가 아니므로 확대 시 pixel 보이지 않음?"
+
+정확한 지적입니다! 일반적인 Bitmap(Raster) 방식의 Canvas라면 확대했을 때 픽셀이 뭉개져 보입니다. 하지만 피그마가 사용하는 방식은 벡터 정보를 실시간으로 다시 그리는 방식이라 깨지지 않습니다.
+이 차이를 이해하는 것이 피그마급 엔진을 만드는 핵심입니다.
+1. "무엇을 저장하는가"의 차이
+그림판 방식 (Bitmap): 사용자가 선을 그으면 그 궤적의 색상 정보(Pixel)를 캔버스에 구워버립니다. 나중에 확대하면 그 작은 점들이 커져서 계단 현상이 생깁니다.
+피그마 방식 (Vector + Real-time Rendering): 사용자가 선을 그으면 "좌표 A(x1, y1)에서 B(x2, y2)까지의 곡선 정보"라는 수학적 데이터를 메모리에 들고 있습니다.
+2. 확대해도 깨지지 않는 비결: "View-Projection Matrix"
+피그마나 WebGPU 기반 툴은 확대(Zoom)를 할 때 이미지를 키우는 게 아니라, 카메라(View)의 위치를 조정합니다.
+데이터는 그대로: "점 A(10, 10)"라는 데이터는 변하지 않습니다.
+행렬 연산: 화면을 10배 확대하면, GPU 내부의 행렬 연산(Matrix)을 통해 "점 A는 이제 화면상의 (100, 100) 위치에 그려져야 해"라고 실시간으로 계산합니다.
+다시 그리기: GPU는 매 프레임마다 현재 확대 배율에 맞춰 좌표를 다시 계산해서 픽셀을 새로 찍습니다. (초당 60~144번 수행)
+3. WebGPU에서 이를 구현하려면?
+단순히 canvas.style.width를 키우는 게 아니라, Uniform Buffer라는 곳에 행렬(Matrix) 데이터를 넣어서 GPU에 전달해야 합니다.
+Zoom In: 행렬 값을 조절해 물체를 크게 투영합니다.
+결과: 아무리 확대해도 GPU는 수학적으로 계산된 '가장 매끄러운 선'을 매 프레임 새로 그리기 때문에 벡터 그래픽처럼 선명하게 유지됩니다.
+💡 요약
+피그마는 "그림 파일"을 보여주는 게 아니라, "설계도"를 실시간으로 읽어서 화면에 "렌더링"하고 있는 상태입니다.
+따라서 WebGPU로 드로잉 툴을 만드실 때도 단순히 픽셀을 찍는 게 아니라, 좌표 데이터를 배열에 저장하고 이를 Transform Matrix로 변환해 그리는 구조를 잡으셔야 합니다.
+이제 이 벡터 데이터(좌표)를 관리할 구조체(Class)를 먼저 설계해 볼까요? 혹은 행렬 연산 예시가 궁금하신가요?
+AI 대답에는 오류가 있을 수 있습니다. 자세히 알아보기
+
+
+
+
